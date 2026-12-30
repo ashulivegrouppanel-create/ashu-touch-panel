@@ -6,16 +6,19 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 
 class TouchAccessibilityService : AccessibilityService() {
 
@@ -32,30 +35,39 @@ class TouchAccessibilityService : AccessibilityService() {
     private var currentCharIndex = 0
     private val currentText = StringBuilder()
 
-    // Touch highlight overlay (dot)
+    // Keyboard jaisa Key Preview Popup (gol circle nahi, letter wala rounded box)
     private var wm: WindowManager? = null
-    private var dotView: View? = null
-    private var dotParams: WindowManager.LayoutParams? = null
-    private val hideDotRunnable = Runnable {
-        dotView?.visibility = View.GONE
+    private var keyPreviewView: TextView? = null
+    private var keyPreviewParams: WindowManager.LayoutParams? = null
+    private val hidePreviewRunnable = Runnable {
+        keyPreviewView?.visibility = View.GONE
     }
 
-    private fun initTouchDot() {
-        if (dotView != null) return
+    private fun initKeyPreview() {
+        if (keyPreviewView != null) return
         try {
             wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            val v = View(this).apply {
+            val d = resources.displayMetrics.density
+            val boxW = (d * 40).toInt()
+            val boxH = (d * 48).toInt()
+
+            val tv = TextView(this).apply {
                 visibility = View.GONE
+                gravity = Gravity.CENTER
+                setTextColor(Color.BLACK)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                typeface = Typeface.DEFAULT_BOLD
                 background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#88FFFFFF"))
-                    setStroke(3, Color.parseColor("#00E676"))
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = d * 10
+                    setColor(Color.parseColor("#F5FFFFFF"))
+                    setStroke((d * 1).toInt(), Color.parseColor("#33000000"))
                 }
             }
-            val size = (resources.displayMetrics.density * 34).toInt()
+
             val lp = WindowManager.LayoutParams(
-                size,
-                size,
+                boxW,
+                boxH,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -66,15 +78,16 @@ class TouchAccessibilityService : AccessibilityService() {
                 x = 0
                 y = 0
             }
-            wm?.addView(v, lp)
-            dotView = v
-            dotParams = lp
+
+            wm?.addView(tv, lp)
+            keyPreviewView = tv
+            keyPreviewParams = lp
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    // Agar ginati wala ON hai to 0-9 + Q-M dikhega, warna sirf Q-M
+    // Sirf Q se M (aur ginati toggle ON ho to 0-9) tak ke key coordinates
     private fun getQtoMCoordinates(ch: Char): Pair<Float, Float>? {
         val c = ch.lowercaseChar()
         val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
@@ -117,30 +130,35 @@ class TouchAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun showKeyTouch(ch: Char) {
+    // Usi key ke theek upar letter wala keyboard preview popup dikhao
+    private fun showKeyPreview(ch: Char) {
         val coords = getQtoMCoordinates(ch) ?: return
         handler.post {
-            if (dotView == null) initTouchDot()
-            val v = dotView ?: return@post
-            val lp = dotParams ?: return@post
-            val half = lp.width / 2
-            lp.x = coords.first.toInt() - half
-            lp.y = coords.second.toInt() - half
+            if (keyPreviewView == null) initKeyPreview()
+            val tv = keyPreviewView ?: return@post
+            val lp = keyPreviewParams ?: return@post
+            val d = resources.displayMetrics.density
+
+            tv.text = ch.uppercaseChar().toString()
+            lp.x = coords.first.toInt() - (lp.width / 2)
+            // Key ke theek upar popup dikhega (real keyboard jaisa)
+            lp.y = coords.second.toInt() - lp.height - (d * 10).toInt()
+
             try {
-                wm?.updateViewLayout(v, lp)
-                v.visibility = View.VISIBLE
+                wm?.updateViewLayout(tv, lp)
+                tv.visibility = View.VISIBLE
             } catch (e: Exception) {
                 e.printStackTrace()
             }
-            handler.removeCallbacks(hideDotRunnable)
-            handler.postDelayed(hideDotRunnable, 80L)
+            handler.removeCallbacks(hidePreviewRunnable)
+            handler.postDelayed(hidePreviewRunnable, 90L)
         }
     }
 
-    private fun hideKeyTouch() {
+    private fun hideKeyPreview() {
         handler.post {
-            handler.removeCallbacks(hideDotRunnable)
-            dotView?.visibility = View.GONE
+            handler.removeCallbacks(hidePreviewRunnable)
+            keyPreviewView?.visibility = View.GONE
         }
     }
 
@@ -160,7 +178,7 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // 0 ms: poori line exact type (symbols samet) + Q-M (aur toggle ON ho to 0-9) touch effect
+            // 0 ms: poori line exact type (symbols samet) + keyboard preview popup
             if (delayMs <= 0L) {
                 val args = Bundle().apply {
                     putCharSequence(
@@ -179,20 +197,20 @@ class TouchAccessibilityService : AccessibilityService() {
 
                 effectChars.forEachIndexed { idx, ch ->
                     handler.postDelayed({
-                        if (isAutoTyping) showKeyTouch(ch)
-                    }, idx * 20L)
+                        if (isAutoTyping) showKeyPreview(ch)
+                    }, idx * 25L)
                 }
 
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    hideKeyTouch()
+                    hideKeyPreview()
                     moveToNextLine()
-                }, (effectChars.length * 20L).coerceAtLeast(30L))
+                }, (effectChars.length * 25L).coerceAtLeast(35L))
                 return
             }
 
-            // 1 ms ya zyada: ek-ek akshar live typing + touch effect
+            // 1 ms ya zyada: ek-ek akshar live typing + keyboard preview popup
             if (currentCharIndex < message.length) {
                 val ch = message[currentCharIndex]
                 currentText.append(ch)
@@ -203,14 +221,14 @@ class TouchAccessibilityService : AccessibilityService() {
                     )
                 }
                 inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                showKeyTouch(ch)
+                showKeyPreview(ch)
                 currentCharIndex++
                 handler.postDelayed(this, delayMs)
             } else {
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    hideKeyTouch()
+                    hideKeyPreview()
                     moveToNextLine()
                 }, 50L)
             }
@@ -237,7 +255,7 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        initTouchDot()
+        initKeyPreview()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -278,11 +296,11 @@ class TouchAccessibilityService : AccessibilityService() {
         super.onDestroy()
         stopAutoTyping()
         try {
-            dotView?.let { wm?.removeView(it) }
+            keyPreviewView?.let { wm?.removeView(it) }
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        dotView = null
+        keyPreviewView = null
         instance = null
     }
 
@@ -306,7 +324,7 @@ class TouchAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         currentCharIndex = 0
         currentText.clear()
-        hideKeyTouch()
+        hideKeyPreview()
         FloatingPanelService.instance?.showPanel()
     }
 
