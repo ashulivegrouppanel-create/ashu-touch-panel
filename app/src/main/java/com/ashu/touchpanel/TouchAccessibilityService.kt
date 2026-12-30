@@ -16,18 +16,19 @@ class TouchAccessibilityService : AccessibilityService() {
         var isAutoTyping = false
         var lines: List<String> = emptyList()
         var currentIndex = 0
-        var delayMs: Long = 0L
+        var delayMs: Long = 20L
         var loopEnabled = true
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private var charIndex = 0
 
     private val autoTypeRunnable = object : Runnable {
         override fun run() {
             if (!isAutoTyping || lines.isEmpty()) return
 
-            val message = lines[currentIndex].trim()
-            if (message.isEmpty()) {
+            val fullMessage = lines[currentIndex].trim()
+            if (fullMessage.isEmpty()) {
                 moveToNextLine()
                 return
             }
@@ -38,27 +39,34 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // Super-fast: पूरी लाइन एक साथ मैसेज बॉक्स में डालें
-            val args = Bundle().apply {
-                putCharSequence(
-                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                    message
-                )
-            }
-            inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            // Ek-ek character badha kar type karo (no paste jump)
+            if (charIndex < fullMessage.length) {
+                charIndex++
+                val partialText = fullMessage.substring(0, charIndex)
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        partialText
+                    )
+                }
+                inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
 
-            // तुरंत Send बटन क्लिक करें
-            val sendDelay = if (delayMs <= 0L) 15L else delayMs.coerceAtLeast(15L)
-            handler.postDelayed({
-                if (!isAutoTyping) return@postDelayed
-                val sendNode = findSendButton(rootInActiveWindow)
-                sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                moveToNextLine()
-            }, sendDelay)
+                val charDelay = if (delayMs <= 0L) 10L else delayMs.coerceAtLeast(10L)
+                handler.postDelayed(this, charDelay)
+            } else {
+                // Poori line type ho gayi -> ab Send button click karo
+                handler.postDelayed({
+                    if (!isAutoTyping) return@postDelayed
+                    val sendNode = findSendButton(rootInActiveWindow)
+                    sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    moveToNextLine()
+                }, 40L)
+            }
         }
     }
 
     private fun moveToNextLine() {
+        charIndex = 0
         currentIndex++
         if (currentIndex >= lines.size) {
             if (loopEnabled) {
@@ -68,8 +76,8 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
         }
-        val nextDelay = if (delayMs <= 0L) 15L else delayMs.coerceAtLeast(15L)
-        handler.postDelayed(autoTypeRunnable, nextDelay)
+        val nextLineDelay = if (delayMs <= 0L) 30L else delayMs.coerceAtLeast(30L)
+        handler.postDelayed(autoTypeRunnable, nextLineDelay)
     }
 
     override fun onServiceConnected() {
@@ -82,11 +90,11 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event?.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                // Volume Up: तुरंत START (पैनल हाइड करके)
+                // Volume Up: Turant START (panel hide)
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     if (!isAutoTyping) {
                         val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
-                        val speedMs = prefs.getLong("auto_type_speed", 0L)
+                        val speedMs = prefs.getLong("auto_type_speed", 20L)
                         val loop = prefs.getBoolean("auto_type_loop", true)
                         val savedLines = FloatingPanelService.loadedFileLines
 
@@ -97,7 +105,7 @@ class TouchAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-                // Volume Down: तुरंत STOP और पैनल वापस शो
+                // Volume Down: Turant STOP aur panel wapas show
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (isAutoTyping) {
                         stopAutoTyping()
@@ -124,6 +132,7 @@ class TouchAccessibilityService : AccessibilityService() {
         delayMs = speedMs
         loopEnabled = loop
         currentIndex = 0
+        charIndex = 0
 
         if (lines.isNotEmpty()) {
             isAutoTyping = true
@@ -134,6 +143,7 @@ class TouchAccessibilityService : AccessibilityService() {
 
     fun stopAutoTyping() {
         isAutoTyping = false
+        charIndex = 0
         handler.removeCallbacksAndMessages(null)
         FloatingPanelService.instance?.showPanel()
     }
