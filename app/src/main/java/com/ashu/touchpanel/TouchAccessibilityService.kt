@@ -24,55 +24,41 @@ class TouchAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var currentCharIndex = 0
 
-    // QWERTY + Number Row ka Relative Map (0.0 se 1.0 tak screen ke hisaab se)
-    // Isme har letter ki apni exact X, Y position hai
+    // Universal QWERTY + Number Row Relative Map (sabhi keyboards ke liye)
     private fun getKeyCoordinates(ch: Char): Pair<Float, Float>? {
         val dm = resources.displayMetrics
         val w = dm.widthPixels.toFloat()
         val h = dm.heightPixels.toFloat()
 
-        // Keyboard ki 5 rows ki Y position (aapke screenshot ke hisaab se)
-        val yNum   = h * 0.725f  // 1 2 3 4 5 6 7 8 9 0
-        val yRow1  = h * 0.778f  // Q W E R T Y U I O P
-        val yRow2  = h * 0.832f  // A S D F G H J K L
+        // Standard keyboard height ke hisaab se 5 rows
+        val yNum   = h * 0.720f  // 1 2 3 4 5 6 7 8 9 0
+        val yRow1  = h * 0.775f  // Q W E R T Y U I O P
+        val yRow2  = h * 0.830f  // A S D F G H J K L
         val yRow3  = h * 0.885f  // Z X C V B N M
         val ySpace = h * 0.940f  // SPACEBAR
 
         val c = ch.lowercaseChar()
 
-        // Number Row (1-0)
         val numRow = "1234567890"
-        val numIdx = numRow.indexOf(c)
-        if (numIdx != -1) {
-            val x = w * (0.05f + numIdx * 0.10f)
-            return Pair(x, yNum)
+        numRow.indexOf(c).takeIf { it != -1 }?.let { idx ->
+            return Pair(w * (0.05f + idx * 0.10f), yNum)
         }
 
-        // Row 1 (Q-P)
         val row1 = "qwertyuiop"
-        val r1Idx = row1.indexOf(c)
-        if (r1Idx != -1) {
-            val x = w * (0.05f + r1Idx * 0.10f)
-            return Pair(x, yRow1)
+        row1.indexOf(c).takeIf { it != -1 }?.let { idx ->
+            return Pair(w * (0.05f + idx * 0.10f), yRow1)
         }
 
-        // Row 2 (A-L)
         val row2 = "asdfghjkl"
-        val r2Idx = row2.indexOf(c)
-        if (r2Idx != -1) {
-            val x = w * (0.10f + r2Idx * 0.10f)
-            return Pair(x, yRow2)
+        row2.indexOf(c).takeIf { it != -1 }?.let { idx ->
+            return Pair(w * (0.10f + idx * 0.10f), yRow2)
         }
 
-        // Row 3 (Z-M)
         val row3 = "zxcvbnm"
-        val r3Idx = row3.indexOf(c)
-        if (r3Idx != -1) {
-            val x = w * (0.20f + r3Idx * 0.10f)
-            return Pair(x, yRow3)
+        row3.indexOf(c).takeIf { it != -1 }?.let { idx ->
+            return Pair(w * (0.20f + idx * 0.10f), yRow3)
         }
 
-        // Spacebar
         if (c == ' ') {
             return Pair(w * 0.50f, ySpace)
         }
@@ -99,8 +85,8 @@ class TouchAccessibilityService : AccessibilityService() {
                 }
 
                 currentCharIndex++
-                // 0 ms par bhi real gesture ke liye kam se kam 25ms gap rakha hai
-                val nextTapDelay = if (delayMs <= 0L) 25L else delayMs
+                // 0 ms par bhi 55ms rakha hai taaki keyboard ka asli press popup dikhe
+                val nextTapDelay = if (delayMs <= 0L) 55L else delayMs.coerceAtLeast(30L)
                 handler.postDelayed(this, nextTapDelay)
             } else {
                 // Line poori hone par turant Send button click karo
@@ -108,7 +94,7 @@ class TouchAccessibilityService : AccessibilityService() {
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     moveToNextLine()
-                }, 60L)
+                }, 80L)
             }
         }
     }
@@ -125,7 +111,7 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
         }
-        val nextDelay = if (delayMs <= 0L) 50L else delayMs.coerceAtLeast(30L)
+        val nextDelay = if (delayMs <= 0L) 60L else delayMs.coerceAtLeast(40L)
         handler.postDelayed(autoTypeRunnable, nextDelay)
     }
 
@@ -216,7 +202,7 @@ class TouchAccessibilityService : AccessibilityService() {
     fun performTap(x: Float, y: Float) {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 20))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 35))
             .build()
         dispatchGesture(gesture, null, null)
     }
