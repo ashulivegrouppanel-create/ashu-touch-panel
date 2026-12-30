@@ -6,8 +6,9 @@
 
     <application
         android:label="Ashu Touch Panel"
-        android:icon="@drawable/ic_launcher"
-        android:roundIcon="@drawable/ic_launcher"
+        android:icon="@drawable/panel_icon"
+android:roundIcon="@drawable/panel_icon"
+
         android:theme="@style/Theme.Material3.Dark.NoActionBar">
 
         <activity
