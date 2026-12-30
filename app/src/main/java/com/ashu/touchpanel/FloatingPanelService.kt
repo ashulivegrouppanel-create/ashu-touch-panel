@@ -1,0 +1,146 @@
+package com.ashu.touchpanel
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.IBinder
+import android.view.*
+import android.widget.ImageButton
+import android.widget.PopupMenu
+import android.widget.Toast
+
+class FloatingPanelService : Service() {
+
+    private lateinit var windowManager: WindowManager
+    private lateinit var floatingView: View
+    private lateinit var params: WindowManager.LayoutParams
+
+    companion object {
+        var loadedFileLines: List<String> = listOf("Line 1", "Line 2", "Line 3")
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        floatingView = LayoutInflater.from(this).inflate(R.layout.layout_floating_panel, null)
+
+        val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            WindowManager.LayoutParams.TYPE_PHONE
+
+        params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            layoutType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = 0
+            y = 200
+        }
+
+        val btnMove = floatingView.findViewById<ImageButton>(R.id.btn_move)
+        val btnPlay = floatingView.findViewById<ImageButton>(R.id.btn_play)
+        val btnRecord = floatingView.findViewById<ImageButton>(R.id.btn_record)
+        val btnMenu = floatingView.findViewById<ImageButton>(R.id.btn_menu)
+
+        // Drag to move
+        btnMove.setOnTouchListener(object : View.OnTouchListener {
+            private var initialX = 0
+            private var initialY = 0
+            private var initialTouchX = 0f
+            private var initialTouchY = 0f
+
+            override fun onTouch(v: View?, event: MotionEvent): Boolean {
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        initialX = params.x
+                        initialY = params.y
+                        initialTouchX = event.rawX
+                        initialTouchY = event.rawY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        params.x = initialX - (event.rawX - initialTouchX).toInt()
+                        params.y = initialY + (event.rawY - initialTouchY).toInt()
+                        windowManager.updateViewLayout(floatingView, params)
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+
+        // Green Play button: File Auto-Typer ON / OFF toggle
+        btnPlay.setOnClickListener {
+            val service = TouchAccessibilityService.instance
+            if (service == null) {
+                Toast.makeText(this, "Accessibility Service ON karein!", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            if (TouchAccessibilityService.isAutoTyping) {
+                service.stopAutoTyping()
+                Toast.makeText(this, "Auto-Typer OFF", Toast.LENGTH_SHORT).show()
+            } else {
+                val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
+                val speedMs = prefs.getLong("auto_type_speed", 100L)
+                val loop = prefs.getBoolean("auto_type_loop", true)
+
+                if (loadedFileLines.isEmpty()) {
+                    Toast.makeText(this, "Pehle Main App se .txt file select karein!", Toast.LENGTH_SHORT).show()
+                } else {
+                    service.startAutoTyping(loadedFileLines, speedMs, loop)
+                    Toast.makeText(this, "Auto-Typer ON (${loadedFileLines.size} lines)", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        // Red Record button
+        btnRecord.setOnClickListener {
+            Toast.makeText(this, "Touch Record toggle", Toast.LENGTH_SHORT).show()
+        }
+
+        // 3-Dot Menu
+        btnMenu.setOnClickListener { v ->
+            val popup = PopupMenu(this, v)
+            popup.menu.add("Save")
+            popup.menu.add("Load")
+            popup.menu.add("Editor")
+            popup.menu.add("Merger")
+            popup.menu.add("Settings")
+            popup.menu.add("Exit")
+            popup.setOnMenuItemClickListener { item ->
+                when (item.title) {
+                    "Settings" -> {
+                        val intent = Intent(this, SettingsActivity::class.java)
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                    }
+                    "Exit" -> {
+                        TouchAccessibilityService.instance?.stopAutoTyping()
+                        stopSelf()
+                    }
+                    else -> Toast.makeText(this, "${item.title} clicked", Toast.LENGTH_SHORT).show()
+                }
+                true
+            }
+            popup.show()
+        }
+
+        windowManager.addView(floatingView, params)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (::floatingView.isInitialized) {
+            windowManager.removeView(floatingView)
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}
