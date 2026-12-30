@@ -2,12 +2,19 @@ package com.ashu.touchpanel
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 
 class TouchAccessibilityService : AccessibilityService() {
 
@@ -16,13 +23,29 @@ class TouchAccessibilityService : AccessibilityService() {
         var isAutoTyping = false
         var lines: List<String> = emptyList()
         var currentIndex = 0
-        var delayMs: Long = 100L
+        var delayMs: Long = 0L
         var loopEnabled = true
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var currentCharIndex = 0
-    private val currentText = StringBuilder()
+    private var windowManager: WindowManager? = null
+    private var previewView: TextView? = null
+    private var isPreviewAdded = false
+
+    // QWERTY कीबोर्ड पर हर अक्षर की अनुमानित स्क्रीन पोज़िशन (x: 0.0–1.0, y: कीबोर्ड के ऊपर से नीचे)
+    private val keyPositions = mapOf(
+        'q' to Pair(0.06f, 0.68f), 'w' to Pair(0.15f, 0.68f), 'e' to Pair(0.25f, 0.68f),
+        'r' to Pair(0.35f, 0.68f), 't' to Pair(0.45f, 0.68f), 'y' to Pair(0.55f, 0.68f),
+        'u' to Pair(0.65f, 0.68f), 'i' to Pair(0.75f, 0.68f), 'o' to Pair(0.85f, 0.68f),
+        'p' to Pair(0.94f, 0.68f),
+        'a' to Pair(0.10f, 0.76f), 's' to Pair(0.20f, 0.76f), 'd' to Pair(0.30f, 0.76f),
+        'f' to Pair(0.40f, 0.76f), 'g' to Pair(0.50f, 0.76f), 'h' to Pair(0.60f, 0.76f),
+        'j' to Pair(0.70f, 0.76f), 'k' to Pair(0.80f, 0.76f), 'l' to Pair(0.90f, 0.76f),
+        'z' to Pair(0.20f, 0.84f), 'x' to Pair(0.30f, 0.84f), 'c' to Pair(0.40f, 0.84f),
+        'v' to Pair(0.50f, 0.84f), 'b' to Pair(0.60f, 0.84f), 'n' to Pair(0.70f, 0.84f),
+        'm' to Pair(0.80f, 0.84f),
+        ' ' to Pair(0.50f, 0.92f)
+    )
 
     private val autoTypeRunnable = object : Runnable {
         override fun run() {
@@ -36,55 +59,40 @@ class TouchAccessibilityService : AccessibilityService() {
 
             val inputNode = findEditableNode(rootInActiveWindow)
             if (inputNode == null) {
-                handler.postDelayed(this, 100L)
+                handler.postDelayed(this, 50L)
                 return
             }
 
-            // 0ms: poori line ek saath type (symbols/numbers sab safe) aur turant Send
-            if (delayMs <= 0L) {
-                val args = Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        message
-                    )
-                }
-                inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-
+            // 1. विजुअल की-प्रेस बबल दिखाएं (बिना रियल टच किए)
+            val firstLetters = message.lowercase().filter { it in keyPositions.keys }.take(4)
+            firstLetters.forEachIndexed { idx, ch ->
                 handler.postDelayed({
-                    val sendNode = findSendButton(rootInActiveWindow)
-                    sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    moveToNextLine()
-                }, 40L)
-                return
+                    if (isAutoTyping) showKeyPreview(ch)
+                }, (idx * 18L))
             }
 
-            // 1ms+: ek-ek akshar live type hokar Send
-            if (currentCharIndex < message.length) {
-                currentText.append(message[currentCharIndex])
-                val args = Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        currentText.toString()
-                    )
-                }
-                inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                currentCharIndex++
-                handler.postDelayed(this, delayMs)
-            } else {
-                handler.postDelayed({
-                    val sendNode = findSendButton(rootInActiveWindow)
-                    sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    moveToNextLine()
-                }, 60L)
+            // 2. Super-fast: पूरी लाइन एक साथ मैसेज बॉक्स में डालें
+            val args = Bundle().apply {
+                putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                    message
+                )
             }
+            inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+
+            // 3. तुरंत Send बटन क्लिक करें
+            val sendDelay = if (delayMs <= 0L) 15L else delayMs.coerceAtLeast(15L)
+            handler.postDelayed({
+                if (!isAutoTyping) return@postDelayed
+                val sendNode = findSendButton(rootInActiveWindow)
+                sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                moveToNextLine()
+            }, sendDelay)
         }
     }
 
     private fun moveToNextLine() {
-        currentCharIndex = 0
-        currentText.clear()
         currentIndex++
-
         if (currentIndex >= lines.size) {
             if (loopEnabled) {
                 currentIndex = 0
@@ -93,13 +101,78 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
         }
-        val nextDelay = if (delayMs <= 0L) 20L else delayMs.coerceAtLeast(15L)
+        val nextDelay = if (delayMs <= 0L) 15L else delayMs.coerceAtLeast(15L)
         handler.postDelayed(autoTypeRunnable, nextDelay)
+    }
+
+    private fun initPreviewOverlay() {
+        if (windowManager == null) {
+            windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        }
+        if (previewView == null) {
+            previewView = TextView(this).apply {
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                gravity = Gravity.CENTER
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 18f
+                    setColor(Color.argb(210, 220, 38, 38)) // रेड की-प्रेस हाईलाइट
+                }
+                setPadding(24, 12, 24, 12)
+            }
+        }
+    }
+
+    private fun showKeyPreview(ch: Char) {
+        try {
+            initPreviewOverlay()
+            val pos = keyPositions[ch] ?: return
+            val metrics = resources.displayMetrics
+            val screenW = metrics.widthPixels
+            val screenH = metrics.heightPixels
+
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (screenW * pos.first).toInt() - 40
+                y = (screenH * pos.second).toInt() - 40
+            }
+
+            previewView?.text = if (ch == ' ') "␣" else ch.uppercaseChar().toString()
+
+            if (!isPreviewAdded) {
+                windowManager?.addView(previewView, params)
+                isPreviewAdded = true
+            } else {
+                windowManager?.updateViewLayout(previewView, params)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun hideKeyPreview() {
+        try {
+            if (isPreviewAdded && previewView != null) {
+                windowManager?.removeView(previewView)
+                isPreviewAdded = false
+            }
+        } catch (_: Exception) {
+            isPreviewAdded = false
+        }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        initPreviewOverlay()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -107,11 +180,10 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event?.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
-                // Volume Up: Turant Start (panel hide)
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     if (!isAutoTyping) {
                         val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
-                        val speedMs = prefs.getLong("auto_type_speed", 100L)
+                        val speedMs = prefs.getLong("auto_type_speed", 0L)
                         val loop = prefs.getBoolean("auto_type_loop", true)
                         val savedLines = FloatingPanelService.loadedFileLines
 
@@ -122,7 +194,6 @@ class TouchAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-                // Volume Down: Turant Stop (panel wapas show)
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (isAutoTyping) {
                         stopAutoTyping()
@@ -149,8 +220,6 @@ class TouchAccessibilityService : AccessibilityService() {
         delayMs = speedMs
         loopEnabled = loop
         currentIndex = 0
-        currentCharIndex = 0
-        currentText.clear()
 
         if (lines.isNotEmpty()) {
             isAutoTyping = true
@@ -162,8 +231,7 @@ class TouchAccessibilityService : AccessibilityService() {
     fun stopAutoTyping() {
         isAutoTyping = false
         handler.removeCallbacksAndMessages(null)
-        currentCharIndex = 0
-        currentText.clear()
+        hideKeyPreview()
         FloatingPanelService.instance?.showPanel()
     }
 
