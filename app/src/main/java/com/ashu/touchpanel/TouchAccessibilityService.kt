@@ -3,13 +3,21 @@ package com.ashu.touchpanel
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.TextView
 
 class TouchAccessibilityService : AccessibilityService() {
 
@@ -25,6 +33,73 @@ class TouchAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var currentCharIndex = 0
     private val currentText = StringBuilder()
+
+    // Seedha Accessibility Overlay Popup (Keyboard ke upar screen ke beech mein)
+    private var wm: WindowManager? = null
+    private var popupView: TextView? = null
+    private val hidePopupRunnable = Runnable {
+        popupView?.visibility = View.GONE
+    }
+
+    private fun initKeyPopup() {
+        if (popupView != null) return
+        try {
+            wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            val tv = TextView(this).apply {
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
+                gravity = Gravity.CENTER
+                setPadding(64, 24, 64, 24)
+                visibility = View.GONE
+                background = GradientDrawable().apply {
+                    setColor(Color.parseColor("#EE111111"))
+                    cornerRadius = 30f
+                    setStroke(5, Color.parseColor("#00E676"))
+                }
+            }
+
+            val lp = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.CENTER
+                y = 0
+            }
+
+            wm?.addView(tv, lp)
+            popupView = tv
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+
+    private fun showKeyPopup(keyLabel: String) {
+        handler.post {
+            if (popupView == null) initKeyPopup()
+            val tv = popupView ?: return@post
+            val label = when (keyLabel) {
+                " " -> "SPACE"
+                "\n" -> "ENTER"
+                else -> keyLabel.uppercase()
+            }
+            tv.text = label
+            tv.visibility = View.VISIBLE
+            handler.removeCallbacks(hidePopupRunnable)
+            handler.postDelayed(hidePopupRunnable, 350L)
+        }
+    }
+
+    private fun hideKeyPopup() {
+        handler.post {
+            handler.removeCallbacks(hidePopupRunnable)
+            popupView?.visibility = View.GONE
+        }
+    }
 
     private val autoTypeRunnable = object : Runnable {
         override fun run() {
@@ -43,7 +118,7 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // 0 ms par super-fast mode: poori line ek saath dal kar turant Send karo
+            // 0 ms par super-fast mode: poori line ek saath + turant Send + Popup
             if (delayMs <= 0L) {
                 val args = Bundle().apply {
                     putCharSequence(
@@ -52,10 +127,11 @@ class TouchAccessibilityService : AccessibilityService() {
                     )
                 }
                 inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                showKeyPopup(message.take(1))
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    FloatingPanelService.instance?.showKeyPopup("SEND")
+                    showKeyPopup("SEND")
                     moveToNextLine()
                 }, 20L)
                 return
@@ -72,14 +148,14 @@ class TouchAccessibilityService : AccessibilityService() {
                     )
                 }
                 inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                FloatingPanelService.instance?.showKeyPopup(ch.toString())
+                showKeyPopup(ch.toString())
                 currentCharIndex++
                 handler.postDelayed(this, delayMs)
             } else {
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    FloatingPanelService.instance?.showKeyPopup("SEND")
+                    showKeyPopup("SEND")
                     moveToNextLine()
                 }, 50L)
             }
@@ -106,6 +182,7 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        initKeyPopup()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -128,7 +205,7 @@ class TouchAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-                // Volume Down: Turant STOP aur panel wapas dikhao
+                // Volume Down: Turant STOP + popup hide + panel wapas show
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (isAutoTyping) {
                         stopAutoTyping()
@@ -147,6 +224,12 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         stopAutoTyping()
+        try {
+            popupView?.let { wm?.removeView(it) }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+        popupView = null
         instance = null
     }
 
@@ -170,7 +253,7 @@ class TouchAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         currentCharIndex = 0
         currentText.clear()
-        FloatingPanelService.instance?.hideKeyPopup()
+        hideKeyPopup()
         FloatingPanelService.instance?.showPanel()
     }
 
