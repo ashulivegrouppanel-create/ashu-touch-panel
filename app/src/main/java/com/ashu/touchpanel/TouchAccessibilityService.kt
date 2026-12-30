@@ -118,7 +118,7 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
 
-            // 0 ms par super-fast mode: poori line ek saath + turant Send + Popup
+            // 0 ms par super-fast mode + har akshar ka popup
             if (delayMs <= 0L) {
                 val args = Bundle().apply {
                     putCharSequence(
@@ -127,13 +127,21 @@ class TouchAccessibilityService : AccessibilityService() {
                     )
                 }
                 inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                showKeyPopup(message.take(1))
+
+                message.forEachIndexed { index, ch ->
+                    handler.postDelayed({
+                        if (isAutoTyping) {
+                            showKeyPopup(ch.toString())
+                        }
+                    }, (index * 15L))
+                }
+
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     showKeyPopup("SEND")
                     moveToNextLine()
-                }, 20L)
+                }, (message.length * 15L).coerceAtLeast(20L))
                 return
             }
 
