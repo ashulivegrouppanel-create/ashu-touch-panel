@@ -1,9 +1,7 @@
 package com.ashu.touchpanel
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.Context
-import android.graphics.Path
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -26,45 +24,6 @@ class TouchAccessibilityService : AccessibilityService() {
     private var currentCharIndex = 0
     private val currentText = StringBuilder()
 
-    // Sirf Q-M (aur ginati toggle ON ho to 0-9) ke liye real key tap coordinates
-    private fun getRealKeyTapCoords(ch: Char, showNumbers: Boolean): Pair<Float, Float>? {
-        val c = ch.lowercaseChar()
-        val dm = resources.displayMetrics
-        val w = dm.widthPixels.toFloat()
-        val h = dm.heightPixels.toFloat()
-
-        val yNum  = h * 0.720f  // 1 2 3 4 5 6 7 8 9 0
-        val yRow1 = h * 0.775f  // Q W E R T Y U I O P
-        val yRow2 = h * 0.830f  // A S D F G H J K L
-        val yRow3 = h * 0.885f  // Z X C V B N M
-
-        if (showNumbers && c in '0'..'9') {
-            val numRow = "1234567890"
-            val idx = numRow.indexOf(c)
-            if (idx != -1) return Pair(w * (0.05f + idx * 0.10f), yNum)
-        }
-
-        if (c !in 'a'..'z') return null
-
-        "qwertyuiop".indexOf(c).takeIf { it != -1 }?.let {
-            return Pair(w * (0.05f + it * 0.10f), yRow1)
-        }
-        "asdfghjkl".indexOf(c).takeIf { it != -1 }?.let {
-            return Pair(w * (0.10f + it * 0.10f), yRow2)
-        }
-        "zxcvbnm".indexOf(c).takeIf { it != -1 }?.let {
-            return Pair(w * (0.20f + it * 0.10f), yRow3)
-        }
-        return null
-    }
-
-    private fun triggerRealKeyVisual(ch: Char) {
-        val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
-        val showNumbers = prefs.getBoolean("show_number_row_effect", false)
-        val coords = getRealKeyTapCoords(ch, showNumbers) ?: return
-        performTap(coords.first, coords.second)
-    }
-
     private val autoTypeRunnable = object : Runnable {
         override fun run() {
             if (!isAutoTyping || lines.isEmpty()) return
@@ -81,10 +40,7 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
 
-            val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
-            val showNumbers = prefs.getBoolean("show_number_row_effect", false)
-
-            // 0ms: poori line exact set (symbols/brackets/numbers safe) + real key taps
+            // 0ms: poori line ek saath type (symbols/numbers sab safe) aur turant Send
             if (delayMs <= 0L) {
                 val args = Bundle().apply {
                     putCharSequence(
@@ -94,29 +50,17 @@ class TouchAccessibilityService : AccessibilityService() {
                 }
                 inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
 
-                val tapChars = message.filter { ch ->
-                    val c = ch.lowercaseChar()
-                    c in 'a'..'z' || (showNumbers && c in '0'..'9')
-                }
-
-                tapChars.forEachIndexed { idx, ch ->
-                    handler.postDelayed({
-                        if (isAutoTyping) triggerRealKeyVisual(ch)
-                    }, idx * 22L)
-                }
-
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     moveToNextLine()
-                }, (tapChars.length * 22L).coerceAtLeast(35L))
+                }, 40L)
                 return
             }
 
-            // 1ms+: character-by-character live text + real key tap
+            // 1ms+: ek-ek akshar live type hokar Send
             if (currentCharIndex < message.length) {
-                val ch = message[currentCharIndex]
-                currentText.append(ch)
+                currentText.append(message[currentCharIndex])
                 val args = Bundle().apply {
                     putCharSequence(
                         AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
@@ -124,7 +68,6 @@ class TouchAccessibilityService : AccessibilityService() {
                     )
                 }
                 inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                triggerRealKeyVisual(ch)
                 currentCharIndex++
                 handler.postDelayed(this, delayMs)
             } else {
@@ -132,7 +75,7 @@ class TouchAccessibilityService : AccessibilityService() {
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     moveToNextLine()
-                }, 50L)
+                }, 60L)
             }
         }
     }
@@ -164,6 +107,7 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (event?.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
+                // Volume Up: Turant Start (panel hide)
                 KeyEvent.KEYCODE_VOLUME_UP -> {
                     if (!isAutoTyping) {
                         val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
@@ -178,6 +122,7 @@ class TouchAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
+                // Volume Down: Turant Stop (panel wapas show)
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (isAutoTyping) {
                         stopAutoTyping()
@@ -246,13 +191,5 @@ class TouchAccessibilityService : AccessibilityService() {
             if (found != null) return found
         }
         return null
-    }
-
-    fun performTap(x: Float, y: Float) {
-        val path = Path().apply { moveTo(x, y) }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 15))
-            .build()
-        dispatchGesture(gesture, null, null)
     }
 }
