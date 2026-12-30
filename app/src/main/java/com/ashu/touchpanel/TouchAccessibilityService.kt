@@ -6,6 +6,7 @@ import android.graphics.Path
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
@@ -86,6 +87,18 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+    override fun onKeyEvent(event: KeyEvent?): Boolean {
+        if (event?.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN &&
+            event.action == KeyEvent.ACTION_DOWN
+        ) {
+            if (isAutoTyping) {
+                stopAutoTyping() // टाइपिंग रुकेगी और पैनल अपने-आप वापस दिखेगा
+                return true
+            }
+        }
+        return super.onKeyEvent(event)
+    }
 
     override fun onInterrupt() {
         stopAutoTyping()
