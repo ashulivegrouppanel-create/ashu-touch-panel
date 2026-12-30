@@ -55,14 +55,16 @@ class TouchAccessibilityService : AccessibilityService() {
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    FloatingPanelService.instance?.showKeyPopup("SEND")
                     moveToNextLine()
                 }, 20L)
                 return
             }
 
-            // 1 ms ya zyada par: ek-ek akshar live typing
+            // 1 ms ya zyada par: ek-ek akshar live typing + Key Popup
             if (currentCharIndex < message.length) {
-                currentText.append(message[currentCharIndex])
+                val ch = message[currentCharIndex]
+                currentText.append(ch)
                 val args = Bundle().apply {
                     putCharSequence(
                         AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
@@ -70,12 +72,14 @@ class TouchAccessibilityService : AccessibilityService() {
                     )
                 }
                 inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                FloatingPanelService.instance?.showKeyPopup(ch.toString())
                 currentCharIndex++
                 handler.postDelayed(this, delayMs)
             } else {
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    FloatingPanelService.instance?.showKeyPopup("SEND")
                     moveToNextLine()
                 }, 50L)
             }
@@ -166,6 +170,7 @@ class TouchAccessibilityService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         currentCharIndex = 0
         currentText.clear()
+        FloatingPanelService.instance?.hideKeyPopup()
         FloatingPanelService.instance?.showPanel()
     }
 
