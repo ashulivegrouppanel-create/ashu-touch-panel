@@ -21,26 +21,63 @@ class TouchAccessibilityService : AccessibilityService() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private var currentCharIndex = 0
+    private val currentText = StringBuilder()
+
     private val autoTypeRunnable = object : Runnable {
         override fun run() {
             if (!isAutoTyping || lines.isEmpty()) return
 
             val message = lines[currentIndex].trim()
-            if (message.isNotEmpty()) {
-                typeAndSendText(message)
+            if (message.isEmpty()) {
+                moveToNextLine()
+                return
             }
 
-            currentIndex++
-            if (currentIndex >= lines.size) {
-                if (loopEnabled) {
-                    currentIndex = 0 // Wapas 1 se shuru
-                } else {
-                    isAutoTyping = false
-                    return
-                }
+            val rootNode = rootInActiveWindow
+            val inputNode = findEditableNode(rootNode)
+            if (inputNode == null) {
+                // अगर इनपुट बॉक्स अभी नहीं मिला तो थोड़ी देर बाद दोबारा कोशिश करें
+                handler.postDelayed(this, 200L)
+                return
             }
-            handler.postDelayed(this, delayMs)
+
+            if (currentCharIndex < message.length) {
+                currentText.append(message[currentCharIndex])
+                val args = Bundle().apply {
+                    putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        currentText.toString()
+                    )
+                }
+                inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                currentCharIndex++
+                handler.postDelayed(this, delayMs.coerceAtLeast(1L))
+            } else {
+                // लाइन पूरी होते ही अपने-आप Send बटन दबाओ
+                handler.postDelayed({
+                    val sendNode = findSendButton(rootInActiveWindow)
+                    sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    moveToNextLine()
+                }, 100L)
+            }
         }
+    }
+
+    private fun moveToNextLine() {
+        currentCharIndex = 0
+        currentText.clear()
+        currentIndex++
+
+        if (currentIndex >= lines.size) {
+            if (loopEnabled) {
+                currentIndex = 0 // वापस लाइन 1 से शुरू
+            } else {
+                stopAutoTyping()
+                return
+            }
+        }
+        handler.postDelayed(autoTypeRunnable, delayMs.coerceAtLeast(50L))
     }
 
     override fun onServiceConnected() {
@@ -51,13 +88,12 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
     override fun onInterrupt() {
-        isAutoTyping = false
+        stopAutoTyping()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        isAutoTyping = false
-        handler.removeCallbacks(autoTypeRunnable)
+        stopAutoTyping()
         instance = null
     }
 
@@ -66,33 +102,22 @@ class TouchAccessibilityService : AccessibilityService() {
         delayMs = speedMs
         loopEnabled = loop
         currentIndex = 0
+        currentCharIndex = 0
+        currentText.clear()
+
         if (lines.isNotEmpty()) {
             isAutoTyping = true
-            handler.removeCallbacks(autoTypeRunnable)
+            handler.removeCallbacksAndMessages(null)
             handler.post(autoTypeRunnable)
         }
     }
 
     fun stopAutoTyping() {
         isAutoTyping = false
-        handler.removeCallbacks(autoTypeRunnable)
-    }
-
-    private fun typeAndSendText(text: String) {
-        val rootNode = rootInActiveWindow ?: return
-        val inputNode = findEditableNode(rootNode)
-        if (inputNode != null) {
-            val args = Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-            }
-            inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-
-            // Send button dhundh kar click karo (WhatsApp / FB Lite / General)
-            handler.postDelayed({
-                val sendNode = findSendButton(rootInActiveWindow)
-                sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }, 30)
-        }
+        handler.removeCallbacksAndMessages(null)
+        currentCharIndex = 0
+        currentText.clear()
+        FloatingPanelService.instance?.showPanel()
     }
 
     private fun findEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -109,7 +134,9 @@ class TouchAccessibilityService : AccessibilityService() {
         if (node == null) return null
         val desc = node.contentDescription?.toString()?.lowercase() ?: ""
         val viewId = node.viewIdResourceName?.lowercase() ?: ""
-        if (node.isClickable && (desc.contains("send") || viewId.contains("send"))) {
+        val text = node.text?.toString()?.lowercase() ?: ""
+
+        if (node.isClickable && (desc.contains("send") || viewId.contains("send") || text == "send" || text == "भेजें")) {
             return node
         }
         for (i in 0 until node.childCount) {
