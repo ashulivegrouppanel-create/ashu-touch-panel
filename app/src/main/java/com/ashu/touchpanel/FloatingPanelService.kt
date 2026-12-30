@@ -19,10 +19,12 @@ class FloatingPanelService : Service() {
 
     companion object {
         var loadedFileLines: List<String> = listOf("Line 1", "Line 2", "Line 3")
+        var instance: FloatingPanelService? = null
     }
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         floatingView = LayoutInflater.from(this).inflate(R.layout.layout_floating_panel, null)
 
@@ -75,25 +77,30 @@ class FloatingPanelService : Service() {
             }
         })
 
-        // Green Play button: File Auto-Typer ON / OFF toggle
+        // Green Play button: File Auto-Typer ON / OFF toggle + Panel Hide
         btnPlay.setOnClickListener {
             val service = TouchAccessibilityService.instance
             if (service == null) {
-                Toast.makeText(this, "Accessibility Service ON karein!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Pehle Accessibility Service ON karein!", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
 
             if (TouchAccessibilityService.isAutoTyping) {
                 service.stopAutoTyping()
+                showPanel()
                 Toast.makeText(this, "Auto-Typer OFF", Toast.LENGTH_SHORT).show()
             } else {
                 val prefs = getSharedPreferences("ashu_panel_prefs", Context.MODE_PRIVATE)
                 val speedMs = prefs.getLong("auto_type_speed", 100L)
                 val loop = prefs.getBoolean("auto_type_loop", true)
+                val hideDuringReplay = prefs.getBoolean("hide_panel_during_replay", true)
 
                 if (loadedFileLines.isEmpty()) {
                     Toast.makeText(this, "Pehle Main App se .txt file select karein!", Toast.LENGTH_SHORT).show()
                 } else {
+                    if (hideDuringReplay) {
+                        hidePanel()
+                    }
                     service.startAutoTyping(loadedFileLines, speedMs, loop)
                     Toast.makeText(this, "Auto-Typer ON (${loadedFileLines.size} lines)", Toast.LENGTH_SHORT).show()
                 }
@@ -116,6 +123,11 @@ class FloatingPanelService : Service() {
             popup.menu.add("Exit")
             popup.setOnMenuItemClickListener { item ->
                 when (item.title) {
+                    "Load" -> {
+                        val intent = Intent(this, MainActivity::class.java)
+                        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(intent)
+                    }
                     "Settings" -> {
                         val intent = Intent(this, SettingsActivity::class.java)
                         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -135,8 +147,21 @@ class FloatingPanelService : Service() {
         windowManager.addView(floatingView, params)
     }
 
+    fun hidePanel() {
+        if (::floatingView.isInitialized) {
+            floatingView.post { floatingView.visibility = View.GONE }
+        }
+    }
+
+    fun showPanel() {
+        if (::floatingView.isInitialized) {
+            floatingView.post { floatingView.visibility = View.VISIBLE }
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        instance = null
         if (::floatingView.isInitialized) {
             windowManager.removeView(floatingView)
         }
