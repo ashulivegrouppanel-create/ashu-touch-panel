@@ -3,21 +3,12 @@ package com.ashu.touchpanel
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.KeyEvent
-import android.view.View
-import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.TextView
 
 class TouchAccessibilityService : AccessibilityService() {
 
@@ -32,73 +23,61 @@ class TouchAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var currentCharIndex = 0
-    private val currentText = StringBuilder()
 
-    // Seedha Accessibility Overlay Popup (Keyboard ke upar screen ke beech mein)
-    private var wm: WindowManager? = null
-    private var popupView: TextView? = null
-    private val hidePopupRunnable = Runnable {
-        popupView?.visibility = View.GONE
-    }
+    // QWERTY + Number Row ka Relative Map (0.0 se 1.0 tak screen ke hisaab se)
+    // Isme har letter ki apni exact X, Y position hai
+    private fun getKeyCoordinates(ch: Char): Pair<Float, Float>? {
+        val dm = resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
 
-    private fun initKeyPopup() {
-        if (popupView != null) return
-        try {
-            wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            val tv = TextView(this).apply {
-                setTextColor(Color.WHITE)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
-                gravity = Gravity.CENTER
-                setPadding(64, 24, 64, 24)
-                visibility = View.GONE
-                background = GradientDrawable().apply {
-                    setColor(Color.parseColor("#EE111111"))
-                    cornerRadius = 30f
-                    setStroke(5, Color.parseColor("#00E676"))
-                }
-            }
+        // Keyboard ki 5 rows ki Y position (aapke screenshot ke hisaab se)
+        val yNum   = h * 0.725f  // 1 2 3 4 5 6 7 8 9 0
+        val yRow1  = h * 0.778f  // Q W E R T Y U I O P
+        val yRow2  = h * 0.832f  // A S D F G H J K L
+        val yRow3  = h * 0.885f  // Z X C V B N M
+        val ySpace = h * 0.940f  // SPACEBAR
 
-            val lp = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.CENTER
-                y = 0
-            }
+        val c = ch.lowercaseChar()
 
-            wm?.addView(tv, lp)
-            popupView = tv
-        } catch (e: Exception) {
-            e.printStackTrace()
+        // Number Row (1-0)
+        val numRow = "1234567890"
+        val numIdx = numRow.indexOf(c)
+        if (numIdx != -1) {
+            val x = w * (0.05f + numIdx * 0.10f)
+            return Pair(x, yNum)
         }
-    }
 
-    private fun showKeyPopup(keyLabel: String) {
-        handler.post {
-            if (popupView == null) initKeyPopup()
-            val tv = popupView ?: return@post
-            val label = when (keyLabel) {
-                " " -> "SPACE"
-                "\n" -> "ENTER"
-                else -> keyLabel.uppercase()
-            }
-            tv.text = label
-            tv.visibility = View.VISIBLE
-            handler.removeCallbacks(hidePopupRunnable)
-            handler.postDelayed(hidePopupRunnable, 350L)
+        // Row 1 (Q-P)
+        val row1 = "qwertyuiop"
+        val r1Idx = row1.indexOf(c)
+        if (r1Idx != -1) {
+            val x = w * (0.05f + r1Idx * 0.10f)
+            return Pair(x, yRow1)
         }
-    }
 
-    private fun hideKeyPopup() {
-        handler.post {
-            handler.removeCallbacks(hidePopupRunnable)
-            popupView?.visibility = View.GONE
+        // Row 2 (A-L)
+        val row2 = "asdfghjkl"
+        val r2Idx = row2.indexOf(c)
+        if (r2Idx != -1) {
+            val x = w * (0.10f + r2Idx * 0.10f)
+            return Pair(x, yRow2)
         }
+
+        // Row 3 (Z-M)
+        val row3 = "zxcvbnm"
+        val r3Idx = row3.indexOf(c)
+        if (r3Idx != -1) {
+            val x = w * (0.20f + r3Idx * 0.10f)
+            return Pair(x, yRow3)
+        }
+
+        // Spacebar
+        if (c == ' ') {
+            return Pair(w * 0.50f, ySpace)
+        }
+
+        return null
     }
 
     private val autoTypeRunnable = object : Runnable {
@@ -111,68 +90,31 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
 
-            val rootNode = rootInActiveWindow
-            val inputNode = findEditableNode(rootNode)
-            if (inputNode == null) {
-                handler.postDelayed(this, 100L)
-                return
-            }
-
-            // 0 ms par super-fast mode + har akshar ka popup
-            if (delayMs <= 0L) {
-                val args = Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        message
-                    )
-                }
-                inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-
-                message.forEachIndexed { index, ch ->
-                    handler.postDelayed({
-                        if (isAutoTyping) {
-                            showKeyPopup(ch.toString())
-                        }
-                    }, (index * 15L))
-                }
-
-                handler.postDelayed({
-                    val sendNode = findSendButton(rootInActiveWindow)
-                    sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    showKeyPopup("SEND")
-                    moveToNextLine()
-                }, (message.length * 15L).coerceAtLeast(20L))
-                return
-            }
-
-            // 1 ms ya zyada par: ek-ek akshar live typing + Key Popup
             if (currentCharIndex < message.length) {
                 val ch = message[currentCharIndex]
-                currentText.append(ch)
-                val args = Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        currentText.toString()
-                    )
+                val coords = getKeyCoordinates(ch)
+
+                if (coords != null) {
+                    performTap(coords.first, coords.second)
                 }
-                inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                showKeyPopup(ch.toString())
+
                 currentCharIndex++
-                handler.postDelayed(this, delayMs)
+                // 0 ms par bhi real gesture ke liye kam se kam 25ms gap rakha hai
+                val nextTapDelay = if (delayMs <= 0L) 25L else delayMs
+                handler.postDelayed(this, nextTapDelay)
             } else {
+                // Line poori hone par turant Send button click karo
                 handler.postDelayed({
                     val sendNode = findSendButton(rootInActiveWindow)
                     sendNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    showKeyPopup("SEND")
                     moveToNextLine()
-                }, 50L)
+                }, 60L)
             }
         }
     }
 
     private fun moveToNextLine() {
         currentCharIndex = 0
-        currentText.clear()
         currentIndex++
 
         if (currentIndex >= lines.size) {
@@ -183,14 +125,13 @@ class TouchAccessibilityService : AccessibilityService() {
                 return
             }
         }
-        val nextDelay = if (delayMs <= 0L) 10L else delayMs.coerceAtLeast(10L)
+        val nextDelay = if (delayMs <= 0L) 50L else delayMs.coerceAtLeast(30L)
         handler.postDelayed(autoTypeRunnable, nextDelay)
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        initKeyPopup()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -213,7 +154,7 @@ class TouchAccessibilityService : AccessibilityService() {
                         }
                     }
                 }
-                // Volume Down: Turant STOP + popup hide + panel wapas show
+                // Volume Down: Turant STOP aur panel wapas dikhao
                 KeyEvent.KEYCODE_VOLUME_DOWN -> {
                     if (isAutoTyping) {
                         stopAutoTyping()
@@ -232,12 +173,6 @@ class TouchAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         stopAutoTyping()
-        try {
-            popupView?.let { wm?.removeView(it) }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-        popupView = null
         instance = null
     }
 
@@ -247,7 +182,6 @@ class TouchAccessibilityService : AccessibilityService() {
         loopEnabled = loop
         currentIndex = 0
         currentCharIndex = 0
-        currentText.clear()
 
         if (lines.isNotEmpty()) {
             isAutoTyping = true
@@ -260,19 +194,7 @@ class TouchAccessibilityService : AccessibilityService() {
         isAutoTyping = false
         handler.removeCallbacksAndMessages(null)
         currentCharIndex = 0
-        currentText.clear()
-        hideKeyPopup()
         FloatingPanelService.instance?.showPanel()
-    }
-
-    private fun findEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
-        if (node == null) return null
-        if (node.isEditable) return node
-        for (i in 0 until node.childCount) {
-            val found = findEditableNode(node.getChild(i))
-            if (found != null) return found
-        }
-        return null
     }
 
     private fun findSendButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -294,7 +216,7 @@ class TouchAccessibilityService : AccessibilityService() {
     fun performTap(x: Float, y: Float) {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 50))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 20))
             .build()
         dispatchGesture(gesture, null, null)
     }
