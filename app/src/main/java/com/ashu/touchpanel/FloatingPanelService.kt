@@ -23,7 +23,7 @@ class FloatingPanelService : Service() {
     private lateinit var floatingView: View
     private lateinit var params: WindowManager.LayoutParams
 
-    // Key Popup ke liye variables
+    // Key Popup overlay ke liye variables
     private var keyPopupView: TextView? = null
     private lateinit var keyPopupParams: WindowManager.LayoutParams
     private val popupHandler = Handler(Looper.getMainLooper())
@@ -59,17 +59,17 @@ class FloatingPanelService : Service() {
             y = 200
         }
 
-        // Typing Key Popup setup (keyboard ke upar beech mein dikhega)
+        // Bada aur saaf Key Popup (keyboard ke upar beech mein dikhega)
         keyPopupView = TextView(this).apply {
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
             gravity = Gravity.CENTER
-            setPadding(48, 20, 48, 20)
+            setPadding(56, 22, 56, 22)
             visibility = View.GONE
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#CC1F1F1F"))
-                cornerRadius = 24f
-                setStroke(3, Color.parseColor("#00E676"))
+                setColor(Color.parseColor("#E61A1A1A"))
+                cornerRadius = 28f
+                setStroke(4, Color.parseColor("#00E676"))
             }
         }
 
@@ -78,11 +78,12 @@ class FloatingPanelService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             layoutType,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = 650 // Keyboard ke thoda upar
+            y = 950 // Keyboard ke saaf upar
         }
 
         val btnMove = floatingView.findViewById<ImageButton>(R.id.btn_move)
@@ -184,22 +185,27 @@ class FloatingPanelService : Service() {
             popup.show()
         }
 
-        windowManager.addView(floatingView, params)
-        windowManager.addView(keyPopupView, keyPopupParams)
+        try {
+            windowManager.addView(floatingView, params)
+            windowManager.addView(keyPopupView, keyPopupParams)
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
-    // Typing popup dikhane ka function
     fun showKeyPopup(keyLabel: String) {
         popupHandler.post {
+            val view = keyPopupView ?: return@post
             val label = when (keyLabel) {
                 " " -> "SPACE"
                 "\n" -> "ENTER"
                 else -> keyLabel.uppercase()
             }
-            keyPopupView?.text = label
-            keyPopupView?.visibility = View.VISIBLE
+            view.text = label
+            view.visibility = View.VISIBLE
+            view.bringToFront()
             popupHandler.removeCallbacks(hidePopupRunnable)
-            popupHandler.postDelayed(hidePopupRunnable, 220L)
+            popupHandler.postDelayed(hidePopupRunnable, 300L)
         }
     }
 
@@ -226,11 +232,11 @@ class FloatingPanelService : Service() {
         super.onDestroy()
         instance = null
         popupHandler.removeCallbacksAndMessages(null)
-        if (::floatingView.isInitialized) {
-            windowManager.removeView(floatingView)
-        }
-        keyPopupView?.let {
-            windowManager.removeView(it)
+        try {
+            if (::floatingView.isInitialized) windowManager.removeView(floatingView)
+            keyPopupView?.let { windowManager.removeView(it) }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
