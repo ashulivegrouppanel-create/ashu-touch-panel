@@ -3,12 +3,18 @@ package com.ashu.touchpanel
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.util.TypedValue
 import android.view.*
 import android.widget.ImageButton
 import android.widget.PopupMenu
+import android.widget.TextView
 import android.widget.Toast
 
 class FloatingPanelService : Service() {
@@ -16,6 +22,14 @@ class FloatingPanelService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var floatingView: View
     private lateinit var params: WindowManager.LayoutParams
+
+    // Key Popup ke liye variables
+    private var keyPopupView: TextView? = null
+    private lateinit var keyPopupParams: WindowManager.LayoutParams
+    private val popupHandler = Handler(Looper.getMainLooper())
+    private val hidePopupRunnable = Runnable {
+        keyPopupView?.visibility = View.GONE
+    }
 
     companion object {
         var loadedFileLines: List<String> = listOf("Line 1", "Line 2", "Line 3")
@@ -43,6 +57,32 @@ class FloatingPanelService : Service() {
             gravity = Gravity.TOP or Gravity.END
             x = 0
             y = 200
+        }
+
+        // Typing Key Popup setup (keyboard ke upar beech mein dikhega)
+        keyPopupView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 28f)
+            gravity = Gravity.CENTER
+            setPadding(48, 20, 48, 20)
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#CC1F1F1F"))
+                cornerRadius = 24f
+                setStroke(3, Color.parseColor("#00E676"))
+            }
+        }
+
+        keyPopupParams = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            layoutType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = 650 // Keyboard ke thoda upar
         }
 
         val btnMove = floatingView.findViewById<ImageButton>(R.id.btn_move)
@@ -77,7 +117,7 @@ class FloatingPanelService : Service() {
             }
         })
 
-        // Green Play button: File Auto-Typer ON / OFF toggle + Panel Hide
+        // Green Play button
         btnPlay.setOnClickListener {
             val service = TouchAccessibilityService.instance
             if (service == null) {
@@ -145,6 +185,29 @@ class FloatingPanelService : Service() {
         }
 
         windowManager.addView(floatingView, params)
+        windowManager.addView(keyPopupView, keyPopupParams)
+    }
+
+    // Typing popup dikhane ka function
+    fun showKeyPopup(keyLabel: String) {
+        popupHandler.post {
+            val label = when (keyLabel) {
+                " " -> "SPACE"
+                "\n" -> "ENTER"
+                else -> keyLabel.uppercase()
+            }
+            keyPopupView?.text = label
+            keyPopupView?.visibility = View.VISIBLE
+            popupHandler.removeCallbacks(hidePopupRunnable)
+            popupHandler.postDelayed(hidePopupRunnable, 220L)
+        }
+    }
+
+    fun hideKeyPopup() {
+        popupHandler.post {
+            popupHandler.removeCallbacks(hidePopupRunnable)
+            keyPopupView?.visibility = View.GONE
+        }
     }
 
     fun hidePanel() {
@@ -162,8 +225,12 @@ class FloatingPanelService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         instance = null
+        popupHandler.removeCallbacksAndMessages(null)
         if (::floatingView.isInitialized) {
             windowManager.removeView(floatingView)
+        }
+        keyPopupView?.let {
+            windowManager.removeView(it)
         }
     }
 
